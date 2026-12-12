@@ -2,6 +2,7 @@ package com.maheshgkraj.homelog.ui
 
 import android.app.Application
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -95,7 +96,7 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(monthStart)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
-    val categoryMonthlyTotals: StateFlow> = dao.observeSince(monthStart)
+    val categoryMonthlyTotals = dao.observeSince(monthStart)
         .map { monthEntries ->
             val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
             monthEntries.forEach { e ->
@@ -103,12 +104,12 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
                     .getOrDefault(UtilityCategory.OTHER)
                 totals[cat] = (totals[cat] ?: 0.0) + e.amount
             }
-            totals
+            totals.toMap()
         }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            UtilityCategory.entries.associateWith { 0.0 }
+            emptyMap()
         )
 
     fun add(cat: UtilityCategory, amt: Double, reading: Double?, note: String) {
@@ -128,15 +129,20 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dao.delete(entry) }
     }
 
-    fun exportCsv(context: Context, onResult: (String) -> Unit) {
+    fun exportCsv(context: Context) {
         val current = entries.value
         if (current.isEmpty()) {
-            onResult("No entries to export")
+            Toast.makeText(context, "No entries to export", Toast.LENGTH_SHORT).show()
             return
         }
         CsvExporter.shareEntriesCsv(context, current, readingDeltas.value)
-            .onSuccess { onResult("CSV ready to share") }
-            .onFailure { onResult("Export failed: ${it.message ?: "error"}") }
+            .onFailure {
+                Toast.makeText(
+                    context,
+                    "Export failed: ${it.message ?: "error"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
     }
 
     private fun startOfCurrentMonthMillis(): Long {
@@ -159,16 +165,13 @@ fun DashboardScreen(vm: HomeLogViewModel) {
     val total by vm.monthlyTotal.collectAsState()
     val categoryTotals by vm.categoryMonthlyTotals.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
-    var statusMsg by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("HomeLog") },
                 actions = {
-                    IconButton(onClick = {
-                        vm.exportCsv(context) { statusMsg = it }
-                    }) {
+                    IconButton(onClick = { vm.exportCsv(context) }) {
                         Icon(Icons.Default.Share, contentDescription = "Export CSV")
                     }
                 }
@@ -212,14 +215,6 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                         }
                     }
                 }
-            }
-
-            statusMsg?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
