@@ -1,4 +1,4 @@
-﻿package com.maheshgkraj.homelog.ui
+package com.maheshgkraj.homelog.ui
 
 import android.app.Application
 import android.content.Context
