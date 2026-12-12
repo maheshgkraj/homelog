@@ -59,6 +59,25 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double> {
+    val deltas = mutableMapOf<Long, Double>()
+    val byCategory = entries
+        .filter { it.reading != null }
+        .groupBy { it.category }
+
+    byCategory.values.forEach { catEntries ->
+        val sorted = catEntries.sortedWith(
+            compareBy<UtilityEntry> { it.dateMillis }.thenBy { it.id }
+        )
+        for (i in 1 until sorted.size) {
+            val prevReading = sorted[i - 1].reading ?: continue
+            val currReading = sorted[i].reading ?: continue
+            deltas[sorted[i].id] = currReading - prevReading
+        }
+    }
+    return deltas
+}
+
 class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db")
         .build()
@@ -68,6 +87,10 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
 
     val entries: StateFlow<List<UtilityEntry>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val readingDeltas: StateFlow> = entries
+        .map { computeReadingDeltasByEntryId(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(monthStart)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
@@ -111,7 +134,7 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             onResult("No entries to export")
             return
         }
-        CsvExporter.shareEntriesCsv(context, current)
+        CsvExporter.shareEntriesCsv(context, current, readingDeltas.value)
             .onSuccess { onResult("CSV ready to share") }
             .onFailure { onResult("Export failed: ${it.message ?: "error"}") }
     }
@@ -132,6 +155,7 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
 fun DashboardScreen(vm: HomeLogViewModel) {
     val context = LocalContext.current
     val entries by vm.entries.collectAsState()
+    val deltas by vm.readingDeltas.collectAsState()
     val total by vm.monthlyTotal.collectAsState()
     val categoryTotals by vm.categoryMonthlyTotals.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
@@ -204,6 +228,12 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                         .getOrDefault(UtilityCategory.OTHER)
                     val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
                         .format(Date(e.dateMillis))
+                    val delta = deltas[e.id]
+                    val unitRate = if (delta != null && delta > 0.0 && e.amount > 0.0) {
+                        e.amount / delta
+                    } else {
+                        null
+                    }
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -219,6 +249,15 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                                     text = buildString {
                                         append(dt)
                                         e.reading?.let { append(" • $it ${cat.unit}") }
+                                        delta?.let { d ->
+                                            val sign = if (d >= 0.0) "+" else ""
+                                            append(" • $sign${"%.1f".format(Locale.US, d)} ${cat.unit}".trimEnd())
+                                        }
+                                        unitRate?.let { rate ->
+                                            if (cat.unit.isNotBlank()) {
+                                                append(" • ₹${"%.2f".format(Locale.US, rate)}/${cat.unit}")
+                                            }
+                                        }
                                         if (e.note.isNotBlank()) append(" • ${e.note}")
                                     },
                                     style = MaterialTheme.typography.bodySmall
