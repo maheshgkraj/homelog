@@ -3,6 +3,7 @@ package com.maheshgkraj.homelog.ui
 import android.app.Application
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -65,6 +67,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,6 +94,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+
+data class MonthlyPoint(val label: String, val amount: Double)
+data class SmartInsight(val title: String, val detail: String, val isAlert: Boolean)
 
 fun categoryColor(cat: UtilityCategory): Color = when (cat) {
     UtilityCategory.ELECTRICITY -> Color(0xFFF59E0B)
@@ -122,6 +131,129 @@ fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double
     return deltas
 }
 
+fun forecastEndOfMonthSpend(currentMonthTotal: Double, lastMonthTotal: Double, nowMillis: Long = System.currentTimeMillis()): Double {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val day = max(1, cal.get(Calendar.DAY_OF_MONTH))
+    val maxDays = max(28, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+    val progress = day.toDouble() / maxDays.toDouble()
+    val paceForecast = if (progress >= 0.25) currentMonthTotal / progress else currentMonthTotal
+    return if (lastMonthTotal > 0.0) {
+        (paceForecast * 0.65) + (lastMonthTotal * 0.35)
+    } else {
+        paceForecast
+    }
+}
+
+fun buildLastSixMonthsSeries(entries: List<UtilityEntry>, nowMillis: Long = System.currentTimeMillis()): List<MonthlyPoint> {
+    val fmt = SimpleDateFormat("MMM", Locale.getDefault())
+    val result = mutableListOf<MonthlyPoint>()
+    for (offset in -5..0) {
+        val startCal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, offset)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startMs = startCal.timeInMillis
+        val endCal = (startCal.clone() as Calendar).apply { add(Calendar.MONTH, 1) }
+        val endMs = endCal.timeInMillis
+        val sum = entries.filter { it.dateMillis >= startMs && it.dateMillis < endMs }.sumOf { it.amount }
+        result.add(MonthlyPoint(label = fmt.format(Date(startMs)), amount = sum))
+    }
+    return result
+}
+
+fun generateSmartInsights(
+    entries: List<UtilityEntry>,
+    deltas: Map<Long, Double>,
+    monthStartMillis: Long,
+    currentMonthTotal: Double,
+    lastMonthTotal: Double
+): List<SmartInsight> {
+    val list = mutableListOf<SmartInsight>()
+    val forecast = forecastEndOfMonthSpend(currentMonthTotal, lastMonthTotal)
+    if (currentMonthTotal > 0.0) {
+        val paceLine = if (lastMonthTotal > 0.0) {
+            "Projected end-of-month total is ₹%.0f (last month: ₹%.0f).".format(forecast, lastMonthTotal)
+        } else {
+            "Projected end-of-month total is ₹%.0f based on current spend pace.".format(forecast)
+        }
+        list.add(SmartInsight("Month-End Forecast", paceLine, isAlert = false))
+    }
+
+    val pastEntries = entries.filter { it.dateMillis < monthStartMillis }
+    val monthEntries = entries.filter { it.dateMillis >= monthStartMillis }
+
+    UtilityCategory.entries.forEach { cat ->
+        val monthCatSum = monthEntries.filter { it.category == cat.name }.sumOf { it.amount }
+        val pastCatEntries = pastEntries.filter { it.category == cat.name }
+        if (monthCatSum > 0.0 && pastCatEntries.isNotEmpty()) {
+            val avgPast = pastCatEntries.sumOf { it.amount } / pastCatEntries.size.toDouble()
+            if (avgPast > 0.0 && monthCatSum > avgPast * 1.20) {
+                val pct = (((monthCatSum - avgPast) / avgPast) * 100.0).toInt()
+                list.add(
+                    SmartInsight(
+                        "${cat.label} Spend Spike (+$pct%)",
+                        "Current ${cat.label.lowercase()} spend (₹%.0f) is above your typical log average (₹%.0f). Check appliances, leaks, or tariff slabs.".format(monthCatSum, avgPast),
+                        isAlert = true
+                    )
+                )
+            }
+        }
+    }
+
+    val monthElecDelta = monthEntries
+        .filter { it.category == UtilityCategory.ELECTRICITY.name }
+        .mapNotNull { deltas[it.id] }
+        .sum()
+    if (monthElecDelta >= 180.0) {
+        list.add(
+            SmartInsight(
+                "Electricity Slab & Peak-Hour Tip",
+                "Logged %.0f kWh delta this period. Shift heavy loads (AC, water heater, washing machine) to off-peak hours and trim standby power to avoid higher tariff slabs.".format(monthElecDelta),
+                isAlert = false
+            )
+        )
+    } else if (currentMonthTotal > 0.0) {
+        list.add(
+            SmartInsight(
+                "Power & Water Savings Tip",
+                "Set AC/cooler targets a degree higher, check taps for slow drips, and log meter readings on a fixed day each month to spot usage drift early.",
+                isAlert = false
+            )
+        )
+    }
+
+    val fuelEntries = entries.filter { it.category == UtilityCategory.FUEL.name && (it.reading ?: 0.0) > 0.0 }
+    if (fuelEntries.size >= 2) {
+        val latestFuel = fuelEntries.maxByOrNull { it.dateMillis }
+        val avgFuelCost = fuelEntries.map { it.amount }.average()
+        if (latestFuel != null && latestFuel.amount > avgFuelCost * 1.15) {
+            list.add(
+                SmartInsight(
+                    "Fuel Refill Above Average",
+                    "Latest fuel entry is ₹%.0f vs your average ₹%.0f. Maintain steady speeds and check tyre pressure regularly to improve fuel economy.".format(latestFuel.amount, avgFuelCost),
+                    isAlert = false
+                )
+            )
+        }
+    }
+
+    if (list.isEmpty()) {
+        list.add(
+            SmartInsight(
+                "Start Logging for Smart Advice",
+                "Add utility bills and meter readings (kWh, L, cyl) to unlock month-end forecasts, spike alerts, and tailored savings tips.",
+                isAlert = false
+            )
+        )
+    }
+    return list
+}
+
 class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db").build().utilityDao()
     private val monthStart = startOfMonthOffsetMillis(0)
@@ -139,6 +271,9 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     val lastMonthTotal = entries.map { all ->
         all.filter { it.dateMillis in prevMonthStart until monthStart }.sumOf { it.amount }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val sixMonthSeries = entries.map { all -> buildLastSixMonthsSeries(all) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val categoryMonthlyTotals = dao.observeSince(monthStart).map { monthEntries ->
         val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
@@ -198,12 +333,27 @@ fun DashboardScreen(vm: HomeLogViewModel) {
     val deltas by vm.readingDeltas.collectAsState()
     val total by vm.monthlyTotal.collectAsState()
     val lastMonthTotal by vm.lastMonthTotal.collectAsState()
+    val sixMonthSeries by vm.sixMonthSeries.collectAsState()
     val categoryTotals by vm.categoryMonthlyTotals.collectAsState()
     val lastReadings by vm.lastReadingsByCategory.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedFilter by remember { mutableStateOf<UtilityCategory?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+
+    val monthStart = remember {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    val insights = remember(entries, deltas, total, lastMonthTotal) {
+        generateSmartInsights(entries, deltas, monthStart, total, lastMonthTotal)
+    }
 
     val filteredEntries = remember(entries, selectedFilter) {
         val f = selectedFilter
@@ -218,7 +368,7 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                         Text("HomeLog", fontWeight = FontWeight.Bold)
                         val subtitle = when (selectedTab) {
                             0 -> "Overview & Meters"
-                            1 -> "Insights (Upgrade B Next)"
+                            1 -> "Forecast, Alerts & Savings"
                             else -> "Full Ledger"
                         }
                         Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -271,10 +421,12 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 deltas = deltas,
                 onDelete = { vm.delete(it) }
             )
-            1 -> InsightsPreviewTab(
+            1 -> InsightsTab(
                 modifier = Modifier.fillMaxSize().padding(pad),
-                entryCount = entries.size,
-                total = total
+                currentMonthTotal = total,
+                forecastTotal = forecastEndOfMonthSpend(total, lastMonthTotal),
+                series = sixMonthSeries,
+                insights = insights
             )
             else -> HistoryTab(
                 modifier = Modifier.fillMaxSize().padding(pad),
@@ -420,13 +572,102 @@ private fun HeroSpendCard(total: Double, lastMonthTotal: Double, categoryTotals:
 }
 
 @Composable
-private fun InsightsPreviewTab(modifier: Modifier, entryCount: Int, total: Double) {
-    Column(modifier = modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Smart Insights Ready", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Tracked entries: $entryCount • This month: ₹%.0f".format(total), style = MaterialTheme.typography.bodyMedium)
-                Text("Upgrade B will add end-of-month forecast, leak/spike alerts, BESCOM-style slab nudges, money-saving advice, and a 6-month Canvas trend chart.", style = MaterialTheme.typography.bodySmall)
+private fun InsightsTab(
+    modifier: Modifier,
+    currentMonthTotal: Double,
+    forecastTotal: Double,
+    series: List<MonthlyPoint>,
+    insights: List<SmartInsight>
+) {
+    LazyColumn(
+        modifier = modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { Spacer(Modifier.height(4.dp)) }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Spent So Far", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("₹%.0f".format(currentMonthTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Card(modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Est. Month End", style = MaterialTheme.typography.labelMedium)
+                        Text("₹%.0f".format(forecastTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        item { SixMonthTrendCard(series = series) }
+        item {
+            Text("Smart Alerts & Savings Tips", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+        items(insights) { itemInsight ->
+            val container = if (itemInsight.isAlert) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            val icon = if (itemInsight.isAlert) Icons.Default.WarningAmber else Icons.Default.Lightbulb
+            val tint = if (itemInsight.isAlert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = container)) {
+                Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                    Icon(icon, contentDescription = itemInsight.title, tint = tint, modifier = Modifier.size(22.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(itemInsight.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(itemInsight.detail, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun SixMonthTrendCard(series: List<MonthlyPoint>) {
+    val maxVal = max(1.0, series.maxOfOrNull { it.amount } ?: 1.0)
+    val barColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("6-Month Spend Trend", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Peak: ₹%.0f".format(maxVal), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Canvas(modifier = Modifier.fillMaxWidth().height(132.dp)) {
+                val count = series.size.coerceAtLeast(1)
+                val slotWidth = size.width / count
+                val barWidth = slotWidth * 0.52f
+                for (i in 0 until count) {
+                    val pt = series.getOrNull(i)
+                    val ratio = ((pt?.amount ?: 0.0) / maxVal).toFloat().coerceIn(0f, 1f)
+                    val left = i * slotWidth + (slotWidth - barWidth) / 2f
+                    drawRoundRect(
+                        color = trackColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(barWidth, size.height),
+                        cornerRadius = CornerRadius(12f, 12f)
+                    )
+                    val barH = size.height * ratio
+                    val top = size.height - barH
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(left, top),
+                        size = Size(barWidth, barH),
+                        cornerRadius = CornerRadius(12f, 12f)
+                    )
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                series.forEach { pt ->
+                    Text(
+                        text = "${pt.label}\n₹%.0f".format(pt.amount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
