@@ -3,45 +3,75 @@ package com.maheshgkraj.homelog.ui
 import android.app.Application
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.PropaneTank
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -60,6 +90,24 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+fun categoryColor(cat: UtilityCategory): Color = when (cat) {
+    UtilityCategory.ELECTRICITY -> Color(0xFFF59E0B)
+    UtilityCategory.WATER -> Color(0xFF06B6D4)
+    UtilityCategory.GAS -> Color(0xFFF97316)
+    UtilityCategory.INTERNET -> Color(0xFF6366F1)
+    UtilityCategory.FUEL -> Color(0xFF10B981)
+    UtilityCategory.OTHER -> Color(0xFF64748B)
+}
+
+fun categoryIcon(cat: UtilityCategory): ImageVector = when (cat) {
+    UtilityCategory.ELECTRICITY -> Icons.Default.Bolt
+    UtilityCategory.WATER -> Icons.Default.WaterDrop
+    UtilityCategory.GAS -> Icons.Default.PropaneTank
+    UtilityCategory.INTERNET -> Icons.Default.Wifi
+    UtilityCategory.FUEL -> Icons.Default.LocalGasStation
+    UtilityCategory.OTHER -> Icons.Default.ReceiptLong
+}
+
 fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double> {
     val deltas = mutableMapOf<Long, Double>()
     val byCategory = entries.filter { it.reading != null }.groupBy { it.category }
@@ -76,7 +124,8 @@ fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double
 
 class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db").build().utilityDao()
-    private val monthStart = startOfCurrentMonthMillis()
+    private val monthStart = startOfMonthOffsetMillis(0)
+    private val prevMonthStart = startOfMonthOffsetMillis(-1)
 
     val entries: StateFlow<List<UtilityEntry>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -87,6 +136,10 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(monthStart)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
+    val lastMonthTotal = entries.map { all ->
+        all.filter { it.dateMillis in prevMonthStart until monthStart }.sumOf { it.amount }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
     val categoryMonthlyTotals = dao.observeSince(monthStart).map { monthEntries ->
         val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
         monthEntries.forEach { e ->
@@ -94,6 +147,12 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             totals[cat] = (totals[cat] ?: 0.0) + e.amount
         }
         totals.toMap()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val lastReadingsByCategory = entries.map { all ->
+        all.filter { it.reading != null }
+            .groupBy { runCatching { UtilityCategory.valueOf(it.category) }.getOrDefault(UtilityCategory.OTHER) }
+            .mapValues { (_, list) -> list.maxByOrNull { it.dateMillis }?.reading }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     fun add(cat: UtilityCategory, amt: Double, reading: Double?, note: String) {
@@ -119,9 +178,10 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startOfCurrentMonthMillis(): Long {
+    private fun startOfMonthOffsetMillis(monthOffset: Int): Long {
         return Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, monthOffset)
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -130,20 +190,40 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(vm: HomeLogViewModel) {
     val context = LocalContext.current
     val entries by vm.entries.collectAsState()
     val deltas by vm.readingDeltas.collectAsState()
     val total by vm.monthlyTotal.collectAsState()
+    val lastMonthTotal by vm.lastMonthTotal.collectAsState()
     val categoryTotals by vm.categoryMonthlyTotals.collectAsState()
+    val lastReadings by vm.lastReadingsByCategory.collectAsState()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedFilter by remember { mutableStateOf<UtilityCategory?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+
+    val filteredEntries = remember(entries, selectedFilter) {
+        val f = selectedFilter
+        if (f == null) entries else entries.filter { it.category == f.name }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("HomeLog") },
+                title = {
+                    Column {
+                        Text("HomeLog", fontWeight = FontWeight.Bold)
+                        val subtitle = when (selectedTab) {
+                            0 -> "Overview & Meters"
+                            1 -> "Insights (Upgrade B Next)"
+                            else -> "Full Ledger"
+                        }
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
                 actions = {
                     IconButton(onClick = { vm.exportCsv(context) }) {
                         Icon(Icons.Default.Share, contentDescription = "Export CSV")
@@ -151,77 +231,63 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 }
             )
         },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                    label = { Text("Home") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Default.Lightbulb, contentDescription = "Insights") },
+                    label = { Text("Insights") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.History, contentDescription = "History") },
+                    label = { Text("History") }
+                )
+            }
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAdd = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Add")
             }
         }
     ) { pad ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This Month", style = MaterialTheme.typography.labelLarge)
-                    Text(text = "₹%.2f".format(total), style = MaterialTheme.typography.headlineMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        UtilityCategory.entries.forEach { cat ->
-                            val catSum = categoryTotals[cat] ?: 0.0
-                            AssistChip(onClick = {}, label = { Text("${cat.label.substringBefore(" ")}: ₹%.0f".format(catSum)) })
-                        }
-                    }
-                }
-            }
-
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(entries, key = { it.id }) { e ->
-                    val cat = runCatching { UtilityCategory.valueOf(e.category) }.getOrDefault(UtilityCategory.OTHER)
-                    val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(e.dateMillis))
-                    val delta = deltas[e.id]
-                    val unitRate = if (delta != null && delta > 0.0 && e.amount > 0.0) e.amount / delta else null
-
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cat.label, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = buildString {
-                                        append(dt)
-                                        e.reading?.let { append(" • $it ${cat.unit}") }
-                                        delta?.let { d ->
-                                            val sign = if (d >= 0.0) "+" else ""
-                                            append(" • $sign${"%.1f".format(Locale.US, d)} ${cat.unit}".trimEnd())
-                                        }
-                                        unitRate?.let { rate ->
-                                            if (cat.unit.isNotBlank()) {
-                                                append(" • ₹${"%.2f".format(Locale.US, rate)}/${cat.unit}")
-                                            }
-                                        }
-                                        if (e.note.isNotBlank()) append(" • ${e.note}")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("₹%.0f".format(e.amount), style = MaterialTheme.typography.titleMedium)
-                                IconButton(onClick = { vm.delete(e) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        when (selectedTab) {
+            0 -> HomeOverviewTab(
+                modifier = Modifier.fillMaxSize().padding(pad),
+                total = total,
+                lastMonthTotal = lastMonthTotal,
+                categoryTotals = categoryTotals,
+                selectedFilter = selectedFilter,
+                onSelectFilter = { cat -> selectedFilter = if (selectedFilter == cat) null else cat },
+                entries = filteredEntries,
+                deltas = deltas,
+                onDelete = { vm.delete(it) }
+            )
+            1 -> InsightsPreviewTab(
+                modifier = Modifier.fillMaxSize().padding(pad),
+                entryCount = entries.size,
+                total = total
+            )
+            else -> HistoryTab(
+                modifier = Modifier.fillMaxSize().padding(pad),
+                entries = entries,
+                deltas = deltas,
+                onDelete = { vm.delete(it) }
+            )
         }
     }
 
     if (showAdd) {
         AddEntryDialog(
+            lastReadings = lastReadings,
             onDismiss = { showAdd = false },
             onSave = { cat, amt, r, note ->
                 vm.add(cat, amt, r, note)
@@ -232,7 +298,204 @@ fun DashboardScreen(vm: HomeLogViewModel) {
 }
 
 @Composable
+private fun HomeOverviewTab(
+    modifier: Modifier,
+    total: Double,
+    lastMonthTotal: Double,
+    categoryTotals: Map<UtilityCategory, Double>,
+    selectedFilter: UtilityCategory?,
+    onSelectFilter: (UtilityCategory) -> Unit,
+    entries: List<UtilityEntry>,
+    deltas: Map<Long, Double>,
+    onDelete: (UtilityEntry) -> Unit
+) {
+    LazyColumn(
+        modifier = modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { Spacer(Modifier.height(4.dp)) }
+        item { HeroSpendCard(total = total, lastMonthTotal = lastMonthTotal, categoryTotals = categoryTotals) }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Categories", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (selectedFilter != null) {
+                    TextButton(onClick = { onSelectFilter(selectedFilter) }) { Text("Clear filter") }
+                }
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                UtilityCategory.entries.forEach { cat ->
+                    val isSelected = selectedFilter == cat
+                    val accent = categoryColor(cat)
+                    val catTotal = categoryTotals[cat] ?: 0.0
+                    Surface(
+                        modifier = Modifier
+                            .width(116.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable { onSelectFilter(cat) },
+                        color = if (isSelected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(categoryIcon(cat), contentDescription = cat.label, tint = accent, modifier = Modifier.size(18.dp))
+                            }
+                            Text(cat.label.substringBefore(" "), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("₹%.0f".format(catTotal), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            val heading = if (selectedFilter == null) "Recent Entries" else "${selectedFilter.label} Entries"
+            Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
+        if (entries.isEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No entries yet", style = MaterialTheme.typography.titleSmall)
+                        Text("Tap + to log your first utility bill or meter reading.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else {
+            items(entries, key = { it.id }) { e -> EntryRowCard(entry = e, delta = deltas[e.id], onDelete = { onDelete(e) }) }
+        }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun HeroSpendCard(total: Double, lastMonthTotal: Double, categoryTotals: Map<UtilityCategory, Double>) {
+    val trendText = if (lastMonthTotal > 0.0) {
+        val pct = ((total - lastMonthTotal) / lastMonthTotal) * 100.0
+        if (pct >= 0.0) "↑ ${"%.0f".format(Locale.US, pct)}% vs last mo" else "↓ ${"%.0f".format(Locale.US, -pct)}% vs last mo"
+    } else {
+        "Current Month"
+    }
+    val trendColor = if (lastMonthTotal > 0.0 && total > lastMonthTotal) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF0F766E))))
+            .padding(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("THIS MONTH SPEND", style = MaterialTheme.typography.labelMedium, color = Color(0xFFCBD5E1))
+                Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                    Text(trendText, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = trendColor)
+                }
+            }
+            Text("₹%.2f".format(total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.15f))) {
+                if (total > 0.0) {
+                    UtilityCategory.entries.forEach { cat ->
+                        val amt = categoryTotals[cat] ?: 0.0
+                        val frac = (amt / total).toFloat()
+                        if (frac > 0.01f) {
+                            Box(modifier = Modifier.weight(frac).fillMaxHeight().background(categoryColor(cat)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsightsPreviewTab(modifier: Modifier, entryCount: Int, total: Double) {
+    Column(modifier = modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Smart Insights Ready", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Tracked entries: $entryCount • This month: ₹%.0f".format(total), style = MaterialTheme.typography.bodyMedium)
+                Text("Upgrade B will add end-of-month forecast, leak/spike alerts, BESCOM-style slab nudges, money-saving advice, and a 6-month Canvas trend chart.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryTab(modifier: Modifier, entries: List<UtilityEntry>, deltas: Map<Long, Double>, onDelete: (UtilityEntry) -> Unit) {
+    LazyColumn(modifier = modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Spacer(Modifier.height(4.dp)) }
+        if (entries.isEmpty()) {
+            item { Text("No history logged yet.", modifier = Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            items(entries, key = { it.id }) { e -> EntryRowCard(entry = e, delta = deltas[e.id], onDelete = { onDelete(e) }) }
+        }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun EntryRowCard(entry: UtilityEntry, delta: Double?, onDelete: () -> Unit) {
+    val cat = runCatching { UtilityCategory.valueOf(entry.category) }.getOrDefault(UtilityCategory.OTHER)
+    val accent = categoryColor(cat)
+    val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.dateMillis))
+    val unitRate = if (delta != null && delta > 0.0 && entry.amount > 0.0) entry.amount / delta else null
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(categoryIcon(cat), contentDescription = cat.label, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(cat.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = buildString {
+                        append(dt)
+                        entry.reading?.let { append(" • $it ${cat.unit}") }
+                        delta?.let { d ->
+                            val sign = if (d >= 0.0) "+" else ""
+                            append(" • $sign${"%.1f".format(Locale.US, d)} ${cat.unit}".trimEnd())
+                        }
+                        unitRate?.let { rate ->
+                            if (cat.unit.isNotBlank()) {
+                                append(" • ₹${"%.2f".format(Locale.US, rate)}/${cat.unit}")
+                            }
+                        }
+                        if (entry.note.isNotBlank()) append(" • ${entry.note}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text("₹%.0f".format(entry.amount), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete")
+            }
+        }
+    }
+}
+
+@Composable
 fun AddEntryDialog(
+    lastReadings: Map<UtilityCategory, Double?>,
     onDismiss: () -> Unit,
     onSave: (UtilityCategory, Double, Double?, String) -> Unit
 ) {
@@ -240,6 +503,7 @@ fun AddEntryDialog(
     var amtText by remember { mutableStateOf("") }
     var readText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
+    val lastReading = lastReadings[selected]
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -255,6 +519,9 @@ fun AddEntryDialog(
                     UtilityCategory.entries.drop(3).forEach { c ->
                         FilterChip(selected = selected == c, onClick = { selected = c }, label = { Text(c.label) })
                     }
+                }
+                if (lastReading != null && selected.unit.isNotBlank()) {
+                    Text("Last reading: $lastReading ${selected.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
                 OutlinedTextField(
                     value = amtText,
