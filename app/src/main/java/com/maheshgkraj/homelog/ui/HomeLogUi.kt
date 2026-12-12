@@ -62,14 +62,9 @@ import java.util.Locale
 
 fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double> {
     val deltas = mutableMapOf<Long, Double>()
-    val byCategory = entries
-        .filter { it.reading != null }
-        .groupBy { it.category }
-
+    val byCategory = entries.filter { it.reading != null }.groupBy { it.category }
     byCategory.values.forEach { catEntries ->
-        val sorted = catEntries.sortedWith(
-            compareBy<UtilityEntry> { it.dateMillis }.thenBy { it.id }
-        )
+        val sorted = catEntries.sortedWith(compareBy<UtilityEntry> { it.dateMillis }.thenBy { it.id })
         for (i in 1 until sorted.size) {
             val prevReading = sorted[i - 1].reading ?: continue
             val currReading = sorted[i].reading ?: continue
@@ -80,48 +75,30 @@ fun computeReadingDeltasByEntryId(entries: List<UtilityEntry>): Map<Long, Double
 }
 
 class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
-    private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db")
-        .build()
-        .utilityDao()
-
+    private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db").build().utilityDao()
     private val monthStart = startOfCurrentMonthMillis()
 
     val entries: StateFlow<List<UtilityEntry>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val readingDeltas: StateFlow> = entries
-        .map { computeReadingDeltasByEntryId(it) }
+    val readingDeltas = entries.map { computeReadingDeltasByEntryId(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(monthStart)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
-    val categoryMonthlyTotals = dao.observeSince(monthStart)
-        .map { monthEntries ->
-            val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
-            monthEntries.forEach { e ->
-                val cat = runCatching { UtilityCategory.valueOf(e.category) }
-                    .getOrDefault(UtilityCategory.OTHER)
-                totals[cat] = (totals[cat] ?: 0.0) + e.amount
-            }
-            totals.toMap()
+    val categoryMonthlyTotals = dao.observeSince(monthStart).map { monthEntries ->
+        val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
+        monthEntries.forEach { e ->
+            val cat = runCatching { UtilityCategory.valueOf(e.category) }.getOrDefault(UtilityCategory.OTHER)
+            totals[cat] = (totals[cat] ?: 0.0) + e.amount
         }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            emptyMap()
-        )
+        totals.toMap()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     fun add(cat: UtilityCategory, amt: Double, reading: Double?, note: String) {
         viewModelScope.launch {
-            dao.insert(
-                UtilityEntry(
-                    category = cat.name,
-                    amount = amt,
-                    reading = reading,
-                    note = note.trim()
-                )
-            )
+            dao.insert(UtilityEntry(category = cat.name, amount = amt, reading = reading, note = note.trim()))
         }
     }
 
@@ -135,14 +112,9 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             Toast.makeText(context, "No entries to export", Toast.LENGTH_SHORT).show()
             return
         }
-        CsvExporter.shareEntriesCsv(context, current, readingDeltas.value)
-            .onFailure {
-                Toast.makeText(
-                    context,
-                    "Export failed: ${it.message ?: "error"}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+        CsvExporter.shareEntriesCsv(context, current, readingDeltas.value).onFailure {
+            Toast.makeText(context, "Export failed: ${it.message ?: "error"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun startOfCurrentMonthMillis(): Long {
@@ -184,34 +156,17 @@ fun DashboardScreen(vm: HomeLogViewModel) {
         }
     ) { pad ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("This Month", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        text = "₹%.2f".format(total),
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Text(text = "₹%.2f".format(total), style = MaterialTheme.typography.headlineMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         UtilityCategory.entries.forEach { cat ->
                             val catSum = categoryTotals[cat] ?: 0.0
-                            AssistChip(
-                                onClick = {},
-                                label = {
-                                    Text("${cat.label.substringBefore(" ")}: ₹%.0f".format(catSum))
-                                }
-                            )
+                            AssistChip(onClick = {}, label = { Text("${cat.label.substringBefore(" ")}: ₹%.0f".format(catSum)) })
                         }
                     }
                 }
@@ -219,22 +174,14 @@ fun DashboardScreen(vm: HomeLogViewModel) {
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(entries, key = { it.id }) { e ->
-                    val cat = runCatching { UtilityCategory.valueOf(e.category) }
-                        .getOrDefault(UtilityCategory.OTHER)
-                    val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-                        .format(Date(e.dateMillis))
+                    val cat = runCatching { UtilityCategory.valueOf(e.category) }.getOrDefault(UtilityCategory.OTHER)
+                    val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(e.dateMillis))
                     val delta = deltas[e.id]
-                    val unitRate = if (delta != null && delta > 0.0 && e.amount > 0.0) {
-                        e.amount / delta
-                    } else {
-                        null
-                    }
+                    val unitRate = if (delta != null && delta > 0.0 && e.amount > 0.0) e.amount / delta else null
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -299,20 +246,12 @@ fun AddEntryDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     UtilityCategory.entries.take(3).forEach { c ->
-                        FilterChip(
-                            selected = selected == c,
-                            onClick = { selected = c },
-                            label = { Text(c.label.substringBefore(" ")) }
-                        )
+                        FilterChip(selected = selected == c, onClick = { selected = c }, label = { Text(c.label.substringBefore(" ")) })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     UtilityCategory.entries.drop(3).forEach { c ->
-                        FilterChip(
-                            selected = selected == c,
-                            onClick = { selected = c },
-                            label = { Text(c.label) }
-                        )
+                        FilterChip(selected = selected == c, onClick = { selected = c }, label = { Text(c.label) })
                     }
                 }
                 OutlinedTextField(
