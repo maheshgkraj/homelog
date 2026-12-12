@@ -112,8 +112,10 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             Toast.makeText(context, "No entries to export", Toast.LENGTH_SHORT).show()
             return
         }
-        CsvExporter.shareEntriesCsv(context, current, readingDeltas.value).onFailure {
-            Toast.makeText(context, "Export failed: ${it.message ?: "error"}", Toast.LENGTH_LONG).show()
+        val res = CsvExporter.shareEntriesCsv(context, current, readingDeltas.value)
+        if (res.isFailure) {
+            val msg = res.exceptionOrNull()?.message ?: "error"
+            Toast.makeText(context, "Export failed: $msg", Toast.LENGTH_LONG).show()
         }
     }
 
