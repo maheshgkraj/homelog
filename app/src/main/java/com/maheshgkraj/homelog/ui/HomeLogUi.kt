@@ -1,8 +1,11 @@
 ﻿package com.maheshgkraj.homelog.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +16,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -34,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -42,8 +48,10 @@ import androidx.room.Room
 import com.maheshgkraj.homelog.data.AppDatabase
 import com.maheshgkraj.homelog.data.UtilityCategory
 import com.maheshgkraj.homelog.data.UtilityEntry
+import com.maheshgkraj.homelog.util.CsvExporter
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -56,11 +64,29 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
         .build()
         .utilityDao()
 
+    private val monthStart = startOfCurrentMonthMillis()
+
     val entries: StateFlow<List<UtilityEntry>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(startOfCurrentMonthMillis())
+    val monthlyTotal: StateFlow<Double> = dao.observeMonthlyTotal(monthStart)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val categoryMonthlyTotals: StateFlow> = dao.observeSince(monthStart)
+        .map { monthEntries ->
+            val totals = UtilityCategory.entries.associateWith { 0.0 }.toMutableMap()
+            monthEntries.forEach { e ->
+                val cat = runCatching { UtilityCategory.valueOf(e.category) }
+                    .getOrDefault(UtilityCategory.OTHER)
+                totals[cat] = (totals[cat] ?: 0.0) + e.amount
+            }
+            totals
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            UtilityCategory.entries.associateWith { 0.0 }
+        )
 
     fun add(cat: UtilityCategory, amt: Double, reading: Double?, note: String) {
         viewModelScope.launch {
@@ -79,6 +105,17 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dao.delete(entry) }
     }
 
+    fun exportCsv(context: Context, onResult: (String) -> Unit) {
+        val current = entries.value
+        if (current.isEmpty()) {
+            onResult("No entries to export")
+            return
+        }
+        CsvExporter.shareEntriesCsv(context, current)
+            .onSuccess { onResult("CSV ready to share") }
+            .onFailure { onResult("Export failed: ${it.message ?: "error"}") }
+    }
+
     private fun startOfCurrentMonthMillis(): Long {
         return Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1)
@@ -90,15 +127,29 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(vm: HomeLogViewModel) {
+    val context = LocalContext.current
     val entries by vm.entries.collectAsState()
     val total by vm.monthlyTotal.collectAsState()
+    val categoryTotals by vm.categoryMonthlyTotals.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("HomeLog") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("HomeLog") },
+                actions = {
+                    IconButton(onClick = {
+                        vm.exportCsv(context) { statusMsg = it }
+                    }) {
+                        Icon(Icons.Default.Share, contentDescription = "Export CSV")
+                    }
+                }
+            )
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAdd = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Add")
@@ -113,13 +164,38 @@ fun DashboardScreen(vm: HomeLogViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("This Month", style = MaterialTheme.typography.labelLarge)
                     Text(
                         text = "₹%.2f".format(total),
                         style = MaterialTheme.typography.headlineMedium
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        UtilityCategory.entries.forEach { cat ->
+                            val catSum = categoryTotals[cat] ?: 0.0
+                            AssistChip(
+                                onClick = {},
+                                label = {
+                                    Text("${cat.label.substringBefore(" ")}: ₹%.0f".format(catSum))
+                                }
+                            )
+                        }
+                    }
                 }
+            }
+
+            statusMsg?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {

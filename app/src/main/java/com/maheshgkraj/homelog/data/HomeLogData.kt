@@ -35,6 +35,9 @@ interface UtilityDao {
     @Query("SELECT * FROM utility_entries ORDER BY dateMillis DESC")
     fun observeAll(): Flow<List<UtilityEntry>>
 
+    @Query("SELECT * FROM utility_entries WHERE dateMillis >= :startOfMonth ORDER BY dateMillis DESC")
+    fun observeSince(startOfMonth: Long): Flow<List<UtilityEntry>>
+
     @Query("SELECT COALESCE(SUM(amount), 0.0) FROM utility_entries WHERE dateMillis >= :startOfMonth")
     fun observeMonthlyTotal(startOfMonth: Long): Flow<Double>
 
