@@ -1,4 +1,4 @@
-﻿package com.maheshgkraj.homelog.data
+package com.maheshgkraj.homelog.data
 
 import androidx.room.Dao
 import androidx.room.Database
@@ -13,10 +13,19 @@ import kotlinx.coroutines.flow.Flow
 
 enum class UtilityCategory(val label: String, val unit: String) {
     ELECTRICITY("Electricity", "kWh"),
-    WATER("Water", "L"),
     GAS("Gas / LPG", "cyl"),
-    INTERNET("Internet", "mo"),
+    HOUSE_RENT("House Rent", ""),
+    VEGETABLES("Vegetables", "kg"),
+    FRUITS("Fruits", "kg"),
+    SCHOOL_FEES("School Fees", ""),
+    AUTO_FEES("Auto Fees", ""),
     FUEL("Fuel", "L"),
+    TRAVEL("Travel", "km"),
+    COOKING_STAPLES("Cooking Staples", "kg"),
+    WATER("Water", "L"),
+    INTERNET("Internet & Mobile", ""),
+    HEALTH("Health & Medical", ""),
+    HOUSEHOLD("Household & Cleaning", ""),
     OTHER("Other", "")
 }
 
@@ -32,10 +41,10 @@ data class UtilityEntry(
 
 @Dao
 interface UtilityDao {
-    @Query("SELECT * FROM utility_entries ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM utility_entries ORDER BY dateMillis DESC, id DESC")
     fun observeAll(): Flow<List<UtilityEntry>>
 
-    @Query("SELECT * FROM utility_entries WHERE dateMillis >= :startOfMonth ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM utility_entries WHERE dateMillis >= :startOfMonth ORDER BY dateMillis DESC, id DESC")
     fun observeSince(startOfMonth: Long): Flow<List<UtilityEntry>>
 
     @Query("SELECT COALESCE(SUM(amount), 0.0) FROM utility_entries WHERE dateMillis >= :startOfMonth")

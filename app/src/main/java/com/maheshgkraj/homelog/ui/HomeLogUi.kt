@@ -30,12 +30,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Nutrition
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WaterDrop
@@ -43,12 +51,16 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
@@ -101,19 +113,37 @@ data class SmartInsight(val title: String, val detail: String, val isAlert: Bool
 
 fun categoryColor(cat: UtilityCategory): Color = when (cat) {
     UtilityCategory.ELECTRICITY -> Color(0xFFF59E0B)
-    UtilityCategory.WATER -> Color(0xFF06B6D4)
     UtilityCategory.GAS -> Color(0xFFF97316)
-    UtilityCategory.INTERNET -> Color(0xFF6366F1)
+    UtilityCategory.HOUSE_RENT -> Color(0xFF8B5CF6)
+    UtilityCategory.VEGETABLES -> Color(0xFF22C55E)
+    UtilityCategory.FRUITS -> Color(0xFFEC4899)
+    UtilityCategory.SCHOOL_FEES -> Color(0xFF3B82F6)
+    UtilityCategory.AUTO_FEES -> Color(0xFFEAB308)
     UtilityCategory.FUEL -> Color(0xFF10B981)
+    UtilityCategory.TRAVEL -> Color(0xFF14B8A6)
+    UtilityCategory.COOKING_STAPLES -> Color(0xFFD97706)
+    UtilityCategory.WATER -> Color(0xFF06B6D4)
+    UtilityCategory.INTERNET -> Color(0xFF6366F1)
+    UtilityCategory.HEALTH -> Color(0xFFEF4444)
+    UtilityCategory.HOUSEHOLD -> Color(0xFF0EA5E9)
     UtilityCategory.OTHER -> Color(0xFF64748B)
 }
 
 fun categoryIcon(cat: UtilityCategory): ImageVector = when (cat) {
     UtilityCategory.ELECTRICITY -> Icons.Default.Bolt
-    UtilityCategory.WATER -> Icons.Default.WaterDrop
     UtilityCategory.GAS -> Icons.Default.PropaneTank
-    UtilityCategory.INTERNET -> Icons.Default.Wifi
+    UtilityCategory.HOUSE_RENT -> Icons.Default.Home
+    UtilityCategory.VEGETABLES -> Icons.Default.Eco
+    UtilityCategory.FRUITS -> Icons.Default.Nutrition
+    UtilityCategory.SCHOOL_FEES -> Icons.Default.School
+    UtilityCategory.AUTO_FEES -> Icons.Default.DirectionsCar
     UtilityCategory.FUEL -> Icons.Default.LocalGasStation
+    UtilityCategory.TRAVEL -> Icons.Default.DirectionsBus
+    UtilityCategory.COOKING_STAPLES -> Icons.Default.Restaurant
+    UtilityCategory.WATER -> Icons.Default.WaterDrop
+    UtilityCategory.INTERNET -> Icons.Default.Wifi
+    UtilityCategory.HEALTH -> Icons.Default.Favorite
+    UtilityCategory.HOUSEHOLD -> Icons.Default.ReceiptLong
     UtilityCategory.OTHER -> Icons.Default.ReceiptLong
 }
 
@@ -137,11 +167,7 @@ fun forecastEndOfMonthSpend(currentMonthTotal: Double, lastMonthTotal: Double, n
     val maxDays = max(28, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
     val progress = day.toDouble() / maxDays.toDouble()
     val paceForecast = if (progress >= 0.25) currentMonthTotal / progress else currentMonthTotal
-    return if (lastMonthTotal > 0.0) {
-        (paceForecast * 0.65) + (lastMonthTotal * 0.35)
-    } else {
-        paceForecast
-    }
+    return if (lastMonthTotal > 0.0) (paceForecast * 0.65) + (lastMonthTotal * 0.35) else paceForecast
 }
 
 fun buildLastSixMonthsSeries(entries: List<UtilityEntry>, nowMillis: Long = System.currentTimeMillis()): List<MonthlyPoint> {
@@ -158,8 +184,7 @@ fun buildLastSixMonthsSeries(entries: List<UtilityEntry>, nowMillis: Long = Syst
             set(Calendar.MILLISECOND, 0)
         }
         val startMs = startCal.timeInMillis
-        val endCal = (startCal.clone() as Calendar).apply { add(Calendar.MONTH, 1) }
-        val endMs = endCal.timeInMillis
+        val endMs = (startCal.clone() as Calendar).apply { add(Calendar.MONTH, 1) }.timeInMillis
         val sum = entries.filter { it.dateMillis >= startMs && it.dateMillis < endMs }.sumOf { it.amount }
         result.add(MonthlyPoint(label = fmt.format(Date(startMs)), amount = sum))
     }
@@ -197,7 +222,7 @@ fun generateSmartInsights(
                 list.add(
                     SmartInsight(
                         "${cat.label} Spend Spike (+$pct%)",
-                        "Current ${cat.label.lowercase()} spend (₹%.0f) is above your typical log average (₹%.0f). Check appliances, leaks, or tariff slabs.".format(monthCatSum, avgPast),
+                        "Current ${cat.label.lowercase()} spend (₹%.0f) is above your typical average (₹%.0f).".format(monthCatSum, avgPast),
                         isAlert = true
                     )
                 )
@@ -205,48 +230,35 @@ fun generateSmartInsights(
         }
     }
 
-    val monthElecDelta = monthEntries
-        .filter { it.category == UtilityCategory.ELECTRICITY.name }
-        .mapNotNull { deltas[it.id] }
-        .sum()
+    val monthElecDelta = monthEntries.filter { it.category == UtilityCategory.ELECTRICITY.name }.mapNotNull { deltas[it.id] }.sum()
     if (monthElecDelta >= 180.0) {
         list.add(
             SmartInsight(
-                "Electricity Slab & Peak-Hour Tip",
-                "Logged %.0f kWh delta this period. Shift heavy loads (AC, water heater, washing machine) to off-peak hours and trim standby power to avoid higher tariff slabs.".format(monthElecDelta),
-                isAlert = false
-            )
-        )
-    } else if (currentMonthTotal > 0.0) {
-        list.add(
-            SmartInsight(
-                "Power & Water Savings Tip",
-                "Set AC/cooler targets a degree higher, check taps for slow drips, and log meter readings on a fixed day each month to spot usage drift early.",
+                "Electricity Slab & Peak Tip",
+                "Logged %.0f kWh usage delta. Shift heavy loads to off-peak hours and reduce standby power to stay in lower tariff slabs.".format(monthElecDelta),
                 isAlert = false
             )
         )
     }
 
-    val fuelEntries = entries.filter { it.category == UtilityCategory.FUEL.name && (it.reading ?: 0.0) > 0.0 }
-    if (fuelEntries.size >= 2) {
-        val latestFuel = fuelEntries.maxByOrNull { it.dateMillis }
-        val avgFuelCost = fuelEntries.map { it.amount }.average()
-        if (latestFuel != null && latestFuel.amount > avgFuelCost * 1.15) {
-            list.add(
-                SmartInsight(
-                    "Fuel Refill Above Average",
-                    "Latest fuel entry is ₹%.0f vs your average ₹%.0f. Maintain steady speeds and check tyre pressure regularly to improve fuel economy.".format(latestFuel.amount, avgFuelCost),
-                    isAlert = false
-                )
+    val foodAndStaples = monthEntries.filter {
+        it.category == UtilityCategory.VEGETABLES.name || it.category == UtilityCategory.FRUITS.name || it.category == UtilityCategory.COOKING_STAPLES.name
+    }.sumOf { it.amount }
+    if (foodAndStaples > 0.0) {
+        list.add(
+            SmartInsight(
+                "Market & Cooking Staples Tip",
+                "Spent ₹%.0f on vegetables, fruits, and cooking staples this month. Buying seasonal local produce and bulk staples (oil, atta, rice, dals) cuts unit cost.".format(foodAndStaples),
+                isAlert = false
             )
-        }
+        )
     }
 
     if (list.isEmpty()) {
         list.add(
             SmartInsight(
                 "Start Logging for Smart Advice",
-                "Add utility bills and meter readings (kWh, L, cyl) to unlock month-end forecasts, spike alerts, and tailored savings tips.",
+                "Log bills, vegetables, cooking staples, school/auto fees, or fuel—including past days—for forecasts and savings tips.",
                 isAlert = false
             )
         )
@@ -290,9 +302,18 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             .mapValues { (_, list) -> list.maxByOrNull { it.dateMillis }?.reading }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    fun add(cat: UtilityCategory, amt: Double, reading: Double?, note: String) {
+    fun saveEntry(existingId: Long, cat: UtilityCategory, amt: Double, reading: Double?, dateMillis: Long, note: String) {
         viewModelScope.launch {
-            dao.insert(UtilityEntry(category = cat.name, amount = amt, reading = reading, note = note.trim()))
+            dao.insert(
+                UtilityEntry(
+                    id = existingId,
+                    category = cat.name,
+                    amount = amt,
+                    reading = reading,
+                    dateMillis = dateMillis,
+                    note = note.trim()
+                )
+            )
         }
     }
 
@@ -339,7 +360,8 @@ fun DashboardScreen(vm: HomeLogViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedFilter by remember { mutableStateOf<UtilityCategory?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
+    var editingEntry by remember { mutableStateOf<UtilityEntry?>(null) }
+    var showNewDialog by remember { mutableStateOf(false) }
 
     val monthStart = remember {
         Calendar.getInstance().apply {
@@ -404,7 +426,7 @@ fun DashboardScreen(vm: HomeLogViewModel) {
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) {
+            FloatingActionButton(onClick = { showNewDialog = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Add")
             }
         }
@@ -419,6 +441,7 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 onSelectFilter = { cat -> selectedFilter = if (selectedFilter == cat) null else cat },
                 entries = filteredEntries,
                 deltas = deltas,
+                onEdit = { editingEntry = it },
                 onDelete = { vm.delete(it) }
             )
             1 -> InsightsTab(
@@ -432,18 +455,24 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 modifier = Modifier.fillMaxSize().padding(pad),
                 entries = entries,
                 deltas = deltas,
+                onEdit = { editingEntry = it },
                 onDelete = { vm.delete(it) }
             )
         }
     }
 
-    if (showAdd) {
-        AddEntryDialog(
+    if (showNewDialog || editingEntry != null) {
+        EntryEditorDialog(
+            initialEntry = editingEntry,
             lastReadings = lastReadings,
-            onDismiss = { showAdd = false },
-            onSave = { cat, amt, r, note ->
-                vm.add(cat, amt, r, note)
-                showAdd = false
+            onDismiss = {
+                showNewDialog = false
+                editingEntry = null
+            },
+            onSave = { id, cat, amt, r, dateMs, note ->
+                vm.saveEntry(id, cat, amt, r, dateMs, note)
+                showNewDialog = false
+                editingEntry = null
             }
         )
     }
@@ -459,6 +488,7 @@ private fun HomeOverviewTab(
     onSelectFilter: (UtilityCategory) -> Unit,
     entries: List<UtilityEntry>,
     deltas: Map<Long, Double>,
+    onEdit: (UtilityEntry) -> Unit,
     onDelete: (UtilityEntry) -> Unit
 ) {
     LazyColumn(
@@ -486,7 +516,7 @@ private fun HomeOverviewTab(
                     val catTotal = categoryTotals[cat] ?: 0.0
                     Surface(
                         modifier = Modifier
-                            .width(116.dp)
+                            .width(124.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .border(
                                 width = if (isSelected) 2.dp else 1.dp,
@@ -504,7 +534,7 @@ private fun HomeOverviewTab(
                             ) {
                                 Icon(categoryIcon(cat), contentDescription = cat.label, tint = accent, modifier = Modifier.size(18.dp))
                             }
-                            Text(cat.label.substringBefore(" "), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cat.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("₹%.0f".format(catTotal), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -520,12 +550,14 @@ private fun HomeOverviewTab(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No entries yet", style = MaterialTheme.typography.titleSmall)
-                        Text("Tap + to log your first utility bill or meter reading.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Tap + to log today or a past day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         } else {
-            items(entries, key = { it.id }) { e -> EntryRowCard(entry = e, delta = deltas[e.id], onDelete = { onDelete(e) }) }
+            items(entries, key = { it.id }) {
+                e -> EntryRowCard(entry = e, delta = deltas[e.id], onEdit = { onEdit(e) }, onDelete = { onDelete(e) })
+            }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
@@ -674,20 +706,33 @@ private fun SixMonthTrendCard(series: List<MonthlyPoint>) {
 }
 
 @Composable
-private fun HistoryTab(modifier: Modifier, entries: List<UtilityEntry>, deltas: Map<Long, Double>, onDelete: (UtilityEntry) -> Unit) {
+private fun HistoryTab(
+    modifier: Modifier,
+    entries: List<UtilityEntry>,
+    deltas: Map<Long, Double>,
+    onEdit: (UtilityEntry) -> Unit,
+    onDelete: (UtilityEntry) -> Unit
+) {
     LazyColumn(modifier = modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Spacer(Modifier.height(4.dp)) }
         if (entries.isEmpty()) {
             item { Text("No history logged yet.", modifier = Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyMedium) }
         } else {
-            items(entries, key = { it.id }) { e -> EntryRowCard(entry = e, delta = deltas[e.id], onDelete = { onDelete(e) }) }
+            items(entries, key = { it.id }) {
+                e -> EntryRowCard(entry = e, delta = deltas[e.id], onEdit = { onEdit(e) }, onDelete = { onDelete(e) })
+            }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
 @Composable
-private fun EntryRowCard(entry: UtilityEntry, delta: Double?, onDelete: () -> Unit) {
+private fun EntryRowCard(
+    entry: UtilityEntry,
+    delta: Double?,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
     val cat = runCatching { UtilityCategory.valueOf(entry.category) }.getOrDefault(UtilityCategory.OTHER)
     val accent = categoryColor(cat)
     val dt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.dateMillis))
@@ -696,7 +741,7 @@ private fun EntryRowCard(entry: UtilityEntry, delta: Double?, onDelete: () -> Un
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -710,7 +755,7 @@ private fun EntryRowCard(entry: UtilityEntry, delta: Double?, onDelete: () -> Un
                 Text(
                     text = buildString {
                         append(dt)
-                        entry.reading?.let { append(" • $it ${cat.unit}") }
+                        entry.reading?.let { append(" • $it ${cat.unit}".trimEnd()) }
                         delta?.let { d ->
                             val sign = if (d >= 0.0) "+" else ""
                             append(" • $sign${"%.1f".format(Locale.US, d)} ${cat.unit}".trimEnd())
@@ -727,40 +772,119 @@ private fun EntryRowCard(entry: UtilityEntry, delta: Double?, onDelete: () -> Un
                 )
             }
             Text("₹%.0f".format(entry.amount), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete")
+            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
             }
         }
     }
 }
 
+private fun daysAgoMillis(daysBack: Int): Long {
+    return Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_MONTH, -daysBack)
+        set(Calendar.HOUR_OF_DAY, 12)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun parseDateInputOrNull(input: String, fallbackMillis: Long): Long {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return fallbackMillis
+    val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply { isLenient = false }
+    val parsed = runCatching { fmt.parse(trimmed) }.getOrNull() ?: return fallbackMillis
+    return Calendar.getInstance().apply {
+        time = parsed
+        set(Calendar.HOUR_OF_DAY, 12)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddEntryDialog(
+fun EntryEditorDialog(
+    initialEntry: UtilityEntry?,
     lastReadings: Map<UtilityCategory, Double?>,
     onDismiss: () -> Unit,
-    onSave: (UtilityCategory, Double, Double?, String) -> Unit
+    onSave: (Long, UtilityCategory, Double, Double?, Long, String) -> Unit
 ) {
-    var selected by remember { mutableStateOf(UtilityCategory.ELECTRICITY) }
-    var amtText by remember { mutableStateOf("") }
-    var readText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
+    val initialCat = remember(initialEntry) {
+        initialEntry?.let { runCatching { UtilityCategory.valueOf(it.category) }.getOrDefault(UtilityCategory.OTHER) }
+            ?: UtilityCategory.ELECTRICITY
+    }
+    val initialDateMs = remember(initialEntry) { initialEntry?.dateMillis ?: System.currentTimeMillis() }
+
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    var selected by remember(initialEntry) { mutableStateOf(initialCat) }
+    var amtText by remember(initialEntry) { mutableStateOf(initialEntry?.let { "%.0f".format(Locale.US, it.amount) } ?: "") }
+    var readText by remember(initialEntry) { mutableStateOf(initialEntry?.reading?.toString() ?: "") }
+    var dateText by remember(initialEntry) { mutableStateOf(dateFmt.format(Date(initialDateMs))) }
+    var noteText by remember(initialEntry) { mutableStateOf(initialEntry?.note ?: "") }
     val lastReading = lastReadings[selected]
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Utility Entry") },
+        title = { Text(if (initialEntry == null) "New Entry" else "Edit Entry") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    UtilityCategory.entries.take(3).forEach { c ->
-                        FilterChip(selected = selected == c, onClick = { selected = c }, label = { Text(c.label.substringBefore(" ")) })
+                ExposedDropdownMenuBox(
+                    expanded = dropdownExpanded,
+                    onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selected.label,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Category") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = dropdownExpanded,
+                        onDismissRequest = { dropdownExpanded = false }
+                    ) {
+                        UtilityCategory.entries.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat.label) },
+                                onClick = {
+                                    selected = cat
+                                    dropdownExpanded = false
+                                }
+                            )
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    UtilityCategory.entries.drop(3).forEach { c ->
-                        FilterChip(selected = selected == c, onClick = { selected = c }, label = { Text(c.label) })
-                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = { dateText = dateFmt.format(Date(daysAgoMillis(0))) },
+                        label = { Text("Today") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { dateText = dateFmt.format(Date(daysAgoMillis(1))) },
+                        label = { Text("Yesterday") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { dateText = dateFmt.format(Date(daysAgoMillis(2))) },
+                        label = { Text("-2d") }
+                    )
                 }
+                OutlinedTextField(
+                    value = dateText,
+                    onValueChange = { dateText = it },
+                    label = { Text("Date (dd/MM/yyyy - past days ok)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true
+                )
                 if (lastReading != null && selected.unit.isNotBlank()) {
                     Text("Last reading: $lastReading ${selected.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
@@ -781,7 +905,7 @@ fun AddEntryDialog(
                 OutlinedTextField(
                     value = noteText,
                     onValueChange = { noteText = it },
-                    label = { Text("Note") },
+                    label = { Text("Note (e.g. oil, atta, auto, school)") },
                     singleLine = true
                 )
             }
@@ -790,7 +914,8 @@ fun AddEntryDialog(
             TextButton(onClick = {
                 val amt = amtText.toDoubleOrNull()
                 if (amt != null && amt > 0) {
-                    onSave(selected, amt, readText.toDoubleOrNull(), noteText)
+                    val resolvedDate = parseDateInputOrNull(dateText, initialDateMs)
+                    onSave(initialEntry?.id ?: 0L, selected, amt, readText.toDoubleOrNull(), resolvedDate, noteText)
                 }
             }) { Text("Save") }
         },
