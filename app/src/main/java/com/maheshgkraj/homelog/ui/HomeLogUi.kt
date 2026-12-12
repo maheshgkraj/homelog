@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.LocalGasStation
-import androidx.compose.material.icons.filled.Nutrition
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
@@ -141,7 +140,7 @@ fun categoryIcon(cat: UtilityCategory): ImageVector = when (cat) {
     UtilityCategory.GAS -> Icons.Default.PropaneTank
     UtilityCategory.HOUSE_RENT -> Icons.Default.Home
     UtilityCategory.VEGETABLES -> Icons.Default.Eco
-    UtilityCategory.FRUITS -> Icons.Default.Nutrition
+    UtilityCategory.FRUITS -> Icons.Default.Eco
     UtilityCategory.SCHOOL_FEES -> Icons.Default.School
     UtilityCategory.AUTO_FEES -> Icons.Default.DirectionsCar
     UtilityCategory.FUEL -> Icons.Default.LocalGasStation
