@@ -3,6 +3,8 @@ package com.maheshgkraj.homelog.ui
 import android.app.Application
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +30,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -63,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -94,8 +99,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import com.maheshgkraj.homelog.data.AppDatabase
+import com.maheshgkraj.homelog.data.MIGRATION_1_2
 import com.maheshgkraj.homelog.data.UtilityCategory
 import com.maheshgkraj.homelog.data.UtilityEntry
+import com.maheshgkraj.homelog.util.AttachmentHelper
 import com.maheshgkraj.homelog.util.CsvExporter
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -248,7 +255,7 @@ fun generateSmartInsights(
         list.add(
             SmartInsight(
                 "Market & Cooking Staples Tip",
-                "Spent ₹%.0f on vegetables, fruits, and cooking staples this month. Buying seasonal local produce and bulk staples (oil, atta, rice, dals) cuts unit cost.".format(foodAndStaples),
+                "Spent ₹%.0f on vegetables, fruits, and cooking staples this month. Buying seasonal local produce and bulk staples cuts unit cost.".format(foodAndStaples),
                 isAlert = false
             )
         )
@@ -258,7 +265,7 @@ fun generateSmartInsights(
         list.add(
             SmartInsight(
                 "Start Logging for Smart Advice",
-                "Log bills, vegetables, cooking staples, school/auto fees, or fuel—including past days—for forecasts and savings tips.",
+                "Log bills, vegetables, cooking staples, school/auto fees, or fuel—with receipts or PDFs—for forecasts and savings tips.",
                 isAlert = false
             )
         )
@@ -267,7 +274,10 @@ fun generateSmartInsights(
 }
 
 class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
-    private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db").build().utilityDao()
+    private val dao = Room.databaseBuilder(app, AppDatabase::class.java, "homelog.db")
+        .addMigrations(MIGRATION_1_2)
+        .build()
+        .utilityDao()
     private val monthStart = startOfMonthOffsetMillis(0)
     private val prevMonthStart = startOfMonthOffsetMillis(-1)
 
@@ -302,8 +312,20 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
             .mapValues { (_, list) -> list.maxByOrNull { it.dateMillis }?.reading }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    fun saveEntry(existingId: Long, cat: UtilityCategory, amt: Double, reading: Double?, dateMillis: Long, note: String) {
+    fun saveEntry(
+        existingId: Long,
+        previousAttachment: String?,
+        cat: UtilityCategory,
+        amt: Double,
+        reading: Double?,
+        dateMillis: Long,
+        note: String,
+        attachmentPath: String?
+    ) {
         viewModelScope.launch {
+            if (previousAttachment != null && previousAttachment != attachmentPath) {
+                AttachmentHelper.deleteAttachment(getApplication(), previousAttachment)
+            }
             dao.insert(
                 UtilityEntry(
                     id = existingId,
@@ -311,14 +333,18 @@ class HomeLogViewModel(app: Application) : AndroidViewModel(app) {
                     amount = amt,
                     reading = reading,
                     dateMillis = dateMillis,
-                    note = note.trim()
+                    note = note.trim(),
+                    attachmentPath = attachmentPath
                 )
             )
         }
     }
 
     fun delete(entry: UtilityEntry) {
-        viewModelScope.launch { dao.delete(entry) }
+        viewModelScope.launch {
+            AttachmentHelper.deleteAttachment(getApplication(), entry.attachmentPath)
+            dao.delete(entry)
+        }
     }
 
     fun exportCsv(context: Context) {
@@ -441,6 +467,13 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 onSelectFilter = { cat -> selectedFilter = if (selectedFilter == cat) null else cat },
                 entries = filteredEntries,
                 deltas = deltas,
+                onOpenAttachment = { name ->
+                    val res = AttachmentHelper.openAttachment(context, name)
+                    if (res.isFailure) {
+                        val msg = res.exceptionOrNull()?.message ?: "Cannot open file"
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onEdit = { editingEntry = it },
                 onDelete = { vm.delete(it) }
             )
@@ -455,6 +488,13 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 modifier = Modifier.fillMaxSize().padding(pad),
                 entries = entries,
                 deltas = deltas,
+                onOpenAttachment = { name ->
+                    val res = AttachmentHelper.openAttachment(context, name)
+                    if (res.isFailure) {
+                        val msg = res.exceptionOrNull()?.message ?: "Cannot open file"
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onEdit = { editingEntry = it },
                 onDelete = { vm.delete(it) }
             )
@@ -469,8 +509,8 @@ fun DashboardScreen(vm: HomeLogViewModel) {
                 showNewDialog = false
                 editingEntry = null
             },
-            onSave = { id, cat, amt, r, dateMs, note ->
-                vm.saveEntry(id, cat, amt, r, dateMs, note)
+            onSave = { id, prevAttach, cat, amt, r, dateMs, note, attachPath ->
+                vm.saveEntry(id, prevAttach, cat, amt, r, dateMs, note, attachPath)
                 showNewDialog = false
                 editingEntry = null
             }
@@ -488,6 +528,7 @@ private fun HomeOverviewTab(
     onSelectFilter: (UtilityCategory) -> Unit,
     entries: List<UtilityEntry>,
     deltas: Map<Long, Double>,
+    onOpenAttachment: (String) -> Unit,
     onEdit: (UtilityEntry) -> Unit,
     onDelete: (UtilityEntry) -> Unit
 ) {
@@ -550,13 +591,19 @@ private fun HomeOverviewTab(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No entries yet", style = MaterialTheme.typography.titleSmall)
-                        Text("Tap + to log today or a past day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Tap + to log today or a past day with optional receipt/PDF.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         } else {
-            items(entries, key = { it.id }) {
-                e -> EntryRowCard(entry = e, delta = deltas[e.id], onEdit = { onEdit(e) }, onDelete = { onDelete(e) })
+            items(entries, key = { it.id }) { e ->
+                EntryRowCard(
+                    entry = e,
+                    delta = deltas[e.id],
+                    onOpenAttachment = onOpenAttachment,
+                    onEdit = { onEdit(e) },
+                    onDelete = { onDelete(e) }
+                )
             }
         }
         item { Spacer(Modifier.height(72.dp)) }
@@ -710,6 +757,7 @@ private fun HistoryTab(
     modifier: Modifier,
     entries: List<UtilityEntry>,
     deltas: Map<Long, Double>,
+    onOpenAttachment: (String) -> Unit,
     onEdit: (UtilityEntry) -> Unit,
     onDelete: (UtilityEntry) -> Unit
 ) {
@@ -718,8 +766,14 @@ private fun HistoryTab(
         if (entries.isEmpty()) {
             item { Text("No history logged yet.", modifier = Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyMedium) }
         } else {
-            items(entries, key = { it.id }) {
-                e -> EntryRowCard(entry = e, delta = deltas[e.id], onEdit = { onEdit(e) }, onDelete = { onDelete(e) })
+            items(entries, key = { it.id }) { e ->
+                EntryRowCard(
+                    entry = e,
+                    delta = deltas[e.id],
+                    onOpenAttachment = onOpenAttachment,
+                    onEdit = { onEdit(e) },
+                    onDelete = { onDelete(e) }
+                )
             }
         }
         item { Spacer(Modifier.height(72.dp)) }
@@ -730,6 +784,7 @@ private fun HistoryTab(
 private fun EntryRowCard(
     entry: UtilityEntry,
     delta: Double?,
+    onOpenAttachment: (String) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -741,14 +796,14 @@ private fun EntryRowCard(
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+                modifier = Modifier.size(38.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(categoryIcon(cat), contentDescription = cat.label, tint = accent, modifier = Modifier.size(20.dp))
+                Icon(categoryIcon(cat), contentDescription = cat.label, tint = accent, modifier = Modifier.size(19.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(cat.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -772,10 +827,15 @@ private fun EntryRowCard(
                 )
             }
             Text("₹%.0f".format(entry.amount), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+            entry.attachmentPath?.let { name ->
+                IconButton(onClick = { onOpenAttachment(name) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.AttachFile, contentDescription = "View Receipt", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                }
+            }
+            IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(18.dp))
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
             }
         }
@@ -812,8 +872,9 @@ fun EntryEditorDialog(
     initialEntry: UtilityEntry?,
     lastReadings: Map<UtilityCategory, Double?>,
     onDismiss: () -> Unit,
-    onSave: (Long, UtilityCategory, Double, Double?, Long, String) -> Unit
+    onSave: (Long, String?, UtilityCategory, Double, Double?, Long, String, String?) -> Unit
 ) {
+    val context = LocalContext.current
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
     val initialCat = remember(initialEntry) {
         initialEntry?.let { runCatching { UtilityCategory.valueOf(it.category) }.getOrDefault(UtilityCategory.OTHER) }
@@ -827,7 +888,23 @@ fun EntryEditorDialog(
     var readText by remember(initialEntry) { mutableStateOf(initialEntry?.reading?.toString() ?: "") }
     var dateText by remember(initialEntry) { mutableStateOf(dateFmt.format(Date(initialDateMs))) }
     var noteText by remember(initialEntry) { mutableStateOf(initialEntry?.note ?: "") }
+    var attachmentName by remember(initialEntry) { mutableStateOf(initialEntry?.attachmentPath) }
     val lastReading = lastReadings[selected]
+
+    val pickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            AttachmentHelper.saveAttachment(context, uri)
+                .onSuccess { savedName ->
+                    attachmentName = savedName
+                    Toast.makeText(context, "Receipt attached", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure {
+                    Toast.makeText(context, "Failed to attach: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -908,6 +985,26 @@ fun EntryEditorDialog(
                     label = { Text("Note (e.g. oil, atta, auto, school)") },
                     singleLine = true
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { pickerLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        val labelText = if (attachmentName == null) "Attach Receipt / PDF" else "Replace (${if (attachmentName!!.endsWith(".pdf")) "PDF" else "IMG"})"
+                        Text(labelText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (attachmentName != null) {
+                        IconButton(onClick = { attachmentName = null }) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove Attachment")
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -915,7 +1012,7 @@ fun EntryEditorDialog(
                 val amt = amtText.toDoubleOrNull()
                 if (amt != null && amt > 0) {
                     val resolvedDate = parseDateInputOrNull(dateText, initialDateMs)
-                    onSave(initialEntry?.id ?: 0L, selected, amt, readText.toDoubleOrNull(), resolvedDate, noteText)
+                    onSave(initialEntry?.id ?: 0L, initialEntry?.attachmentPath, selected, amt, readText.toDoubleOrNull(), resolvedDate, noteText, attachmentName)
                 }
             }) { Text("Save") }
         },
