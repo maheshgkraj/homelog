@@ -1,0 +1,7 @@
+﻿package com.maheshgkraj.homelog.data
+import androidx.room.*; kotlinx.coroutines.flow.Flow
+enum class UtilityCategory(val label: String, val unit: String) { ELECTRICITY("Electricity", "kWh"), WATER("Water", "L"), GAS("Gas / LPG", "cyl"), INTERNET("Internet", "mo"), FUEL("Fuel", "L"), OTHER("Other", "") }
+@Entity(tableName = "utility_entries")
+data class UtilityEntry(@PrimaryKey(autoGenerate = true) val id: Long = 0, val category: String, val amount: Double, val reading: Double? = null, val dateMillis: Long = System.currentTimeMillis(), val note: String = "")
+@Dao interface UtilityDao { @Query("SELECT * FROM utility_entries ORDER BY dateMillis DESC") fun observeAll(): Flow<List<UtilityEntry>>; @Query("SELECT COALESCE(SUM(amount), 0.0) FROM utility_entries WHERE dateMillis >= :startOfMonth") fun observeMonthlyTotal(startOfMonth: Long): Flow<Double>; @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(entry: UtilityEntry); @Delete suspend fun delete(entry: UtilityEntry) }
+@Database(entities = [UtilityEntry::class], version = 1, exportSchema = false) abstract class AppDatabase : RoomDatabase() { abstract fun utilityDao(): UtilityDao }
